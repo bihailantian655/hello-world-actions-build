@@ -1,24 +1,55 @@
-# 输入设备监视器 · GitHub Actions 自动编译 APK
+# HelloWorld — 输入监视器 + 自更新
 
-一个 Android 小工具：实时显示鼠标坐标位置和键盘按键，由 GitHub Actions 自动编译成 APK 并发布到 Releases。
+由 GitHub Actions 自动编译的 Android APK Demo。
 
 ## 功能
 
-- **鼠标 / 触摸**：显示坐标 (x, y)、动作（按下 / 移动 / 抬起 / 悬停 / 滚轮）、指针数、设备名称
-- **键盘**：显示键名、键码、按下 / 抬起、设备名称
-- 启动时列出当前已连接的输入设备
+- **输入监视**：显示鼠标/触摸坐标、动作、键盘按键、设备名
+- **多页面 + 菜单**：3 个页面，屏幕按钮可测试点击识别
+- **侧键**：后退=上一页，前进=下一页，双击=搜索
+- **App 内自更新**：检测 GitHub Release 新版本，手动/自动下载并安装
 
-## 蓝牙鼠标 / 键盘
+## 自更新说明
 
-蓝牙鼠标、键盘在系统里配对连接后就是标准 HID 输入设备，本 App **无需蓝牙权限**即可接收它们的事件。使用前请先到 Android 系统设置 → 蓝牙中完成配对。屏幕上方会列出已识别的设备名，确认连上后即可操作。
+App 通过 GitHub API 读取本仓库的 [Releases](https://github.com/bihailantian655/hello-world-actions-build/releases)：
 
-## 文件说明
+| 方式 | 行为 |
+|---|---|
+| 自动 | 启动 2 秒后检查；发现新版本 → 自动下载 → 弹窗确认安装 |
+| 手动 | 菜单 / 第二页 / 关于页的【检查更新】→ 确认后下载安装 |
 
-- `app/src/main/java/com/example/helloworld/MainActivity.java` —— 主界面与输入事件监听
-- `app/src/main/AndroidManifest.xml` —— 应用清单
-- `app/build.gradle` / `build.gradle` / `settings.gradle` —— Gradle 构建配置
-- `.github/workflows/build.yml` —— 自动编译 APK + 发布 Release 的工作流（Gradle 8.7 + JDK 17）
+版本号取自 Release tag（`apk-v<N>`）中的数字 `N`，与 `app/build.gradle` 的 `versionCode` 比较。
 
-## 自动编译
+**发新版本步骤**（会自动触发 CI 构建）：
 
-向 `main` 分支 push 代码，或在 Actions 页面手动运行 workflow。每次运行都会编译出 `app-debug.apk` 并创建一个 Release（tag 为 `apk-v<运行序号>`）。在 **Releases** 页面下载安装即可。
+1. 改代码
+2. 把根目录 `VERSION` 文件改成新数字（如 `26`）
+3. 把 `app/build.gradle` 里的 `versionCode` / `versionName` 改成同一个数字
+4. push 到 `main` → Actions 自动打 tag `apk-v26` 并上传 APK
+
+## 构建
+
+`.github/workflows/build.yml` 在每次 push 到 `main` 时：
+
+1. 读取 `VERSION` 文件作为版本号
+2. 用固定的 `demo.p12` 证书签名（保证各版本 APK 可覆盖安装）
+3. 创建/更新 Release `apk-v<VERSION>` 并上传 `app-debug.apk`
+
+## 安装
+
+从 [Releases](https://github.com/bihailantian655/hello-world-actions-build/releases) 下载最新 `app-debug.apk` 安装。
+系统若提示「未知来源」，允许本应用安装应用即可。
+
+## 项目结构
+
+- `VERSION` — 版本号（与 versionCode 一致）
+- `app/demo.p12` — 固定签名证书（仅供 Demo，勿用于生产）
+- `app/src/main/java/.../MainActivity.java` — 主界面 + 输入监视 + 更新逻辑
+- `app/src/main/AndroidManifest.xml` — 权限（INTERNET / 安装应用）+ FileProvider
+- `.github/workflows/build.yml` — 自动编译 + 发布 Release
+
+## 注意
+
+- 蓝牙鼠标/键盘需先在系统设置里配对；App 不需要蓝牙权限
+- 电脑上的安卓模拟器通常**不透传**鼠标侧键/右键，请用真机测试
+- `demo.p12` 密码写在 `build.gradle` 里，仅适合 Demo；正式发布请用密钥库 + GitHub Secrets
