@@ -1,75 +1,241 @@
 package com.example.helloworld;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.SearchManager;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
+    private static final int PAGE_COUNT = 3;
+    private static final String[] TITLES = {"输入监视器", "测试面板", "关于"};
+    private int currentPage = 0;
+
+    private TextView titleView;
+    private FrameLayout content;
     private TextView logView;
-    private ScrollView scrollView;
+    private ScrollView logScroll;
     private final StringBuilder log = new StringBuilder();
     private int lineCount = 0;
-    private static final int MAX_LINES = 200;
+    private static final int MAX_LINES = 150;
 
-    // 双击检测阈值（毫秒）
     private static final long DOUBLE_TAP_MS = 450;
-    private long lastBackDown = 0;
-    private long lastForwardDown = 0;
+    private long lastBack = 0;
+    private long lastForward = 0;
+    private Runnable pendingBack = null;
+    private Runnable pendingForward = null;
+    private final Handler handler = new Handler();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        titleView = new TextView(this);
+        titleView.setTextSize(20);
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setPadding(20, 24, 20, 24);
+        titleView.setBackgroundColor(0xFF2E3B8C);
+        titleView.setTextColor(0xFFFFFFFF);
+        root.addView(titleView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.2f));
+
         logView = new TextView(this);
-        logView.setTextSize(16);
-        logView.setPadding(24, 24, 24, 24);
+        logView.setTextSize(13);
+        logView.setPadding(16, 16, 16, 16);
         logView.setTextIsSelectable(true);
+        logScroll = new ScrollView(this);
+        logScroll.addView(logView);
+        root.addView(logScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        scrollView = new ScrollView(this);
-        scrollView.addView(logView);
-        setContentView(scrollView);
+        setContentView(root);
 
-        appendLine("=== 鼠标/键盘输入监视器 v2 ===");
-        appendLine("识别：左键 / 右键 / 中键 / 滚轮 / 前进 / 后退侧键");
-        appendLine("双击前进键或后退键 → 触发搜索");
-        appendLine("提示：蓝牙设备请先在系统设置中配对连接");
+        buildPages();
+        showPage(0);
+
+        appendLine("=== 输入测试器 v3 ===");
+        appendLine("屏幕按钮：测试点击是否被识别");
+        appendLine("菜单：点第一页的【打开菜单】");
+        appendLine("侧键：后退=上一页，前进=下一页");
+        appendLine("双击侧键：触发搜索");
         appendLine("----------------------------------");
         for (int id : InputDevice.getDeviceIds()) {
-            InputDevice dev = InputDevice.getDevice(id);
-            if (dev == null || dev.isVirtual()) continue;
-            appendLine("已连接: " + dev.getName() + " [" + dev.getSources() + "]");
+            InputDevice d = InputDevice.getDevice(id);
+            if (d != null && !d.isVirtual()) {
+                appendLine("设备: " + d.getName() + " [" + d.getSources() + "]");
+            }
         }
-        appendLine("----------------------------------");
-        appendLine("等待输入…");
     }
 
-    // 触摸 / 鼠标点击、拖动
+    private void buildPages() {
+        View[] pages = {buildMonitorPage(), buildTestPage(), buildAboutPage()};
+        for (View v : pages) {
+            content.addView(v, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            v.setVisibility(View.GONE);
+        }
+    }
+
+    private View buildMonitorPage() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setPadding(24, 24, 24, 24);
+        TextView t = new TextView(this);
+        t.setText("输入监视器\n点下面的按钮，看日志是否记录点击。");
+        t.setTextSize(16);
+        p.addView(t);
+        p.addView(button("测试按钮 ①", new View.OnClickListener() {
+            public void onClick(View v) { onTestClick("测试按钮 ①"); }
+        }));
+        p.addView(button("打开菜单", new View.OnClickListener() {
+            public void onClick(View v) { openMenu(); }
+        }));
+        p.addView(button("下一页 →", new View.OnClickListener() {
+            public void onClick(View v) { showPage(currentPage + 1); }
+        }));
+        return p;
+    }
+
+    private View buildTestPage() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setPadding(24, 24, 24, 24);
+        TextView t = new TextView(this);
+        t.setText("测试面板\n点任意按钮，观察下方日志的坐标记录。");
+        t.setTextSize(16);
+        p.addView(t);
+        p.addView(button("测试按钮 A", new View.OnClickListener() {
+            public void onClick(View v) { onTestClick("测试按钮 A"); }
+        }));
+        p.addView(button("测试按钮 B", new View.OnClickListener() {
+            public void onClick(View v) { onTestClick("测试按钮 B"); }
+        }));
+        p.addView(button("← 上一页", new View.OnClickListener() {
+            public void onClick(View v) { showPage(currentPage - 1); }
+        }));
+        p.addView(button("下一页 →", new View.OnClickListener() {
+            public void onClick(View v) { showPage(currentPage + 1); }
+        }));
+        return p;
+    }
+
+    private View buildAboutPage() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setPadding(24, 24, 24, 24);
+        TextView t = new TextView(this);
+        t.setText("关于\n\n本 App 由 GitHub Actions 自动编译。\n\n"
+                + "· 屏幕按钮：测试点击识别\n"
+                + "· 菜单：第一页的【打开菜单】\n"
+                + "· 侧键：后退翻上一页，前进翻下一页\n"
+                + "· 双击侧键：触发搜索");
+        t.setTextSize(16);
+        p.addView(t);
+        p.addView(button("← 上一页", new View.OnClickListener() {
+            public void onClick(View v) { showPage(currentPage - 1); }
+        }));
+        p.addView(button("返回首页", new View.OnClickListener() {
+            public void onClick(View v) { showPage(0); }
+        }));
+        p.addView(button("退出应用", new View.OnClickListener() {
+            public void onClick(View v) { finish(); }
+        }));
+        return p;
+    }
+
+    private Button button(String text, View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(16);
+        b.setOnClickListener(listener);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = 12;
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void showPage(int index) {
+        if (index < 0 || index >= PAGE_COUNT) {
+            Toast.makeText(this, "已经是" + (index < 0 ? "第一页" : "最后一页"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        for (int i = 0; i < PAGE_COUNT; i++) {
+            View child = content.getChildAt(i);
+            if (child != null) child.setVisibility(i == index ? View.VISIBLE : View.GONE);
+        }
+        currentPage = index;
+        titleView.setText(TITLES[index] + "   (" + (index + 1) + "/" + PAGE_COUNT + ")");
+        appendLine(">> 进入 " + TITLES[index]);
+    }
+
+    private void onTestClick(String name) {
+        String s = "✔ 屏幕点击: " + name;
+        appendLine(s);
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    private void openMenu() {
+        final String[] items = {"关闭菜单", "上一页", "下一页", "返回首页", "退出应用"};
+        new AlertDialog.Builder(this)
+                .setTitle("菜单")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        switch (which) {
+                            case 0: appendLine("菜单已关闭"); break;
+                            case 1: showPage(currentPage - 1); break;
+                            case 2: showPage(currentPage + 1); break;
+                            case 3: showPage(0); break;
+                            case 4: finish(); break;
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+        appendLine("菜单已打开");
+    }
+
+    // 触摸 / 左键点击
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        appendLine(describeMotion(ev));
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            appendLine("触摸/左键 按下 | x=" + fmt(ev.getX()) + ", y=" + fmt(ev.getY())
+                    + " | 按钮=" + buttonNames(ev.getButtonState()));
+        }
         return super.dispatchTouchEvent(ev);
     }
 
-    // 鼠标悬停、滚轮、以及额外的按键按下/抬起（左右键、侧键）
+    // 滚轮、额外按键、悬停
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
-        int action = ev.getActionMasked();
-        if (action == MotionEvent.ACTION_BUTTON_PRESS
-                || action == MotionEvent.ACTION_BUTTON_RELEASE) {
-            appendLine("鼠标按键 " + (action == MotionEvent.ACTION_BUTTON_PRESS ? "按下" : "抬起")
+        int a = ev.getActionMasked();
+        if (a == MotionEvent.ACTION_BUTTON_PRESS || a == MotionEvent.ACTION_BUTTON_RELEASE) {
+            appendLine("鼠标按键 " + (a == MotionEvent.ACTION_BUTTON_PRESS ? "按下" : "抬起")
                     + " | " + buttonNames(ev.getButtonState())
-                    + " | x=" + String.format("%.1f", ev.getX())
-                    + ", y=" + String.format("%.1f", ev.getY())
-                    + " | 设备=" + deviceName(ev.getDeviceId()));
-        } else {
-            appendLine(describeMotion(ev));
+                    + " | x=" + fmt(ev.getX()) + ", y=" + fmt(ev.getY()));
+        } else if (a == MotionEvent.ACTION_SCROLL) {
+            appendLine("滚轮 | x=" + fmt(ev.getX()) + ", y=" + fmt(ev.getY())
+                    + " | " + deviceName(ev.getDeviceId()));
         }
         return super.dispatchGenericMotionEvent(ev);
     }
@@ -78,51 +244,57 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent ev) {
         int code = ev.getKeyCode();
-        boolean fromMouse = (ev.getSource() & InputDevice.SOURCE_MOUSE) != 0;
 
+        // 所有后退/前进键都当作侧键处理并拦截，避免被系统当成"返回"退出 App。
+        // 不再依赖 SOURCE_MOUSE 判断——很多设备映射后来源信息会丢失。
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_FORWARD) {
-            String name = code == KeyEvent.KEYCODE_BACK ? "后退/右键(BACK)" : "前进键(FORWARD)";
             if (ev.getAction() == KeyEvent.ACTION_DOWN) {
-                appendLine("★ " + name + " 按下 | 来源=" + (fromMouse ? "鼠标" : "其他")
-                        + " | 设备=" + deviceName(ev.getDeviceId()));
-                checkDoubleTap(code);
-            } else {
-                appendLine(name + " 抬起");
+                handleSideKey(code == KeyEvent.KEYCODE_BACK);
             }
-            // 来自鼠标的 BACK/FORWARD 必须消费掉，否则系统会当成"返回"退出 App。
-            // 物理返回键（非鼠标来源）仍放行，保证能正常退出。
-            if (fromMouse) return true;
+            return true;
         }
 
-        String action = ev.getAction() == KeyEvent.ACTION_DOWN ? "按下" : "抬起";
-        appendLine("键盘 " + action + " | " + KeyEvent.keyCodeToString(code)
-                + " (keycode=" + code + ") | 设备=" + deviceName(ev.getDeviceId()));
+        if (ev.getAction() == KeyEvent.ACTION_DOWN) {
+            appendLine("键盘 " + KeyEvent.keyCodeToString(code)
+                    + " (keycode=" + code + ") | " + deviceName(ev.getDeviceId()));
+        }
         return super.dispatchKeyEvent(ev);
     }
 
-    private void checkDoubleTap(int code) {
+    private void handleSideKey(boolean isBack) {
         long now = System.currentTimeMillis();
-        if (code == KeyEvent.KEYCODE_BACK) {
-            if (lastBackDown != 0 && now - lastBackDown < DOUBLE_TAP_MS) {
-                lastBackDown = 0;
-                onDoubleTap("后退/右键");
+        long last = isBack ? lastBack : lastForward;
+        if (last != 0 && now - last < DOUBLE_TAP_MS) {
+            // 双击：取消待执行的单击翻页，改为搜索
+            if (isBack) {
+                lastBack = 0;
+                if (pendingBack != null) { handler.removeCallbacks(pendingBack); pendingBack = null; }
             } else {
-                lastBackDown = now;
+                lastForward = 0;
+                if (pendingForward != null) { handler.removeCallbacks(pendingForward); pendingForward = null; }
             }
+            appendLine("★ 双击" + (isBack ? "后退" : "前进") + "键 → 搜索");
+            doSearch();
         } else {
-            if (lastForwardDown != 0 && now - lastForwardDown < DOUBLE_TAP_MS) {
-                lastForwardDown = 0;
-                onDoubleTap("前进键");
+            appendLine((isBack ? "后退" : "前进") + "侧键按下 → 准备翻页");
+            if (isBack) {
+                lastBack = now;
+                pendingBack = new Runnable() {
+                    public void run() { showPage(currentPage - 1); }
+                };
+                handler.postDelayed(pendingBack, DOUBLE_TAP_MS);
             } else {
-                lastForwardDown = now;
+                lastForward = now;
+                pendingForward = new Runnable() {
+                    public void run() { showPage(currentPage + 1); }
+                };
+                handler.postDelayed(pendingForward, DOUBLE_TAP_MS);
             }
         }
     }
 
-    private void onDoubleTap(String which) {
-        String msg = "双击" + which + " → 触发搜索";
-        appendLine("★ " + msg);
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+    private void doSearch() {
+        Toast.makeText(this, "双击侧键 → 触发搜索", Toast.LENGTH_SHORT).show();
         try {
             Intent intent = new Intent(Intent.ACTION_WEB_SEARCH);
             intent.putExtra(SearchManager.QUERY, "搜索");
@@ -133,32 +305,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String describeMotion(MotionEvent ev) {
-        String actionName;
-        switch (ev.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN: actionName = "按下"; break;
-            case MotionEvent.ACTION_UP: actionName = "抬起"; break;
-            case MotionEvent.ACTION_MOVE: actionName = "移动"; break;
-            case MotionEvent.ACTION_HOVER_MOVE: actionName = "悬停移动"; break;
-            case MotionEvent.ACTION_SCROLL: actionName = "滚轮"; break;
-            case MotionEvent.ACTION_CANCEL: actionName = "取消"; break;
-            default: actionName = "动作" + ev.getActionMasked();
-        }
-        int src = ev.getSource();
-        String source;
-        if ((src & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE) {
-            source = "鼠标";
-        } else if ((src & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS) {
-            source = "手写笔";
-        } else {
-            source = "触摸";
-        }
-        return source + " " + actionName
-                + " | x=" + String.format("%.1f", ev.getX())
-                + ", y=" + String.format("%.1f", ev.getY())
-                + " | 按钮=" + buttonNames(ev.getButtonState())
-                + " | 指针数=" + ev.getPointerCount()
-                + " | 设备=" + deviceName(ev.getDeviceId());
+    private String fmt(float v) {
+        return String.format("%.1f", v);
     }
 
     private String buttonNames(int state) {
@@ -171,11 +319,11 @@ public class MainActivity extends Activity {
         return sb.length() == 0 ? "无" : sb.toString().trim();
     }
 
-    private String deviceName(int deviceId) {
-        InputDevice dev = InputDevice.getDevice(deviceId);
-        if (dev == null) return "id=" + deviceId;
-        String name = dev.getName();
-        return name == null ? ("id=" + deviceId) : name;
+    private String deviceName(int id) {
+        InputDevice d = InputDevice.getDevice(id);
+        if (d == null) return "id=" + id;
+        String n = d.getName();
+        return n == null ? ("id=" + id) : n;
     }
 
     private void appendLine(String line) {
@@ -189,11 +337,8 @@ public class MainActivity extends Activity {
         log.append(line).append('\n');
         lineCount++;
         logView.setText(log.toString());
-        scrollView.post(new Runnable() {
-            @Override
-            public void run() {
-                scrollView.fullScroll(ScrollView.FOCUS_DOWN);
-            }
+        logScroll.post(new Runnable() {
+            public void run() { logScroll.fullScroll(ScrollView.FOCUS_DOWN); }
         });
     }
 }
