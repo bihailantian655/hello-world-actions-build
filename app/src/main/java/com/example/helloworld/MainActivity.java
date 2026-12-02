@@ -33,8 +33,9 @@ public class MainActivity extends Activity {
         appendLine("键盘：显示键名与键码");
         appendLine("提示：蓝牙鼠标/键盘请先在系统设置中配对连接");
         appendLine("----------------------------------");
-        for (InputDevice dev : InputDevice.getDevices()) {
-            if (dev.isVirtual()) continue;
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice dev = InputDevice.getDevice(id);
+            if (dev == null || dev.isVirtual()) continue;
             appendLine("已连接设备: " + dev.getName() + "  [" + dev.getSources() + "]");
         }
         appendLine("----------------------------------");
