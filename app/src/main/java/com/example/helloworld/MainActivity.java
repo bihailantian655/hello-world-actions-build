@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.Gravity;
@@ -15,7 +16,10 @@ import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -42,6 +46,7 @@ public class MainActivity extends Activity {
     private int currentPage = 0;
 
     private TextView titleView;
+    private EditText searchInput;
     private FrameLayout content;
     private TextView logView;
     private ScrollView logScroll;
@@ -78,6 +83,10 @@ public class MainActivity extends Activity {
         root.addView(titleView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        // 搜索栏（常驻顶部，鼠标中键聚焦）
+        root.addView(buildSearchBar(), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.2f));
@@ -97,11 +106,11 @@ public class MainActivity extends Activity {
         showPage(0);
 
         appendLine("=== 输入测试器 + 自更新 v" + localVersionName() + " ===");
-        appendLine("屏幕按钮：测试点击是否被识别");
-        appendLine("菜单：点第一页的【打开菜单】");
-        appendLine("侧键：后退=上一页，前进=下一页");
-        appendLine("双击侧键：触发搜索");
-        appendLine("更新：菜单里【检查更新】，或启动后自动检查");
+        appendLine("搜索框：顶部长条输入框");
+        appendLine("鼠标【中键】= 直接聚焦搜索框");
+        appendLine("回车 / 点【搜索】= 用输入内容搜索");
+        appendLine("侧键：后退=上一页，前进=下一页；双击=搜索框内容搜索");
+        appendLine("更新：启动自动检查，或菜单【检查更新】");
         appendLine("----------------------------------");
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice d = InputDevice.getDevice(id);
@@ -110,10 +119,72 @@ public class MainActivity extends Activity {
             }
         }
 
-        // 启动 2 秒后自动检查更新（静默；有新版本则自动下载）
         handler.postDelayed(new Runnable() {
             public void run() { checkForUpdate(true); }
         }, 2000);
+    }
+
+    /** 顶部常驻搜索栏：输入框 + 搜索按钮 */
+    private View buildSearchBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(16, 12, 16, 4);
+        bar.setBackgroundColor(0xFFE8ECF8);
+
+        searchInput = new EditText(this);
+        searchInput.setHint("搜索内容…（鼠标中键聚焦此处）");
+        searchInput.setTextSize(15);
+        searchInput.setSingleLine(true);
+        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_SEARCH
+                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                            && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                    doSearch();
+                    return true;
+                }
+                return false;
+            }
+        });
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        ilp.rightMargin = 8;
+        bar.addView(searchInput, ilp);
+
+        Button go = new Button(this);
+        go.setText("搜索");
+        go.setTextSize(14);
+        go.setAllCaps(false);
+        go.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { doSearch(); }
+        });
+        bar.addView(go, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        return bar;
+    }
+
+    /** 鼠标中键按下 → 聚焦搜索框并弹出输入法 */
+    private void focusSearchInput() {
+        if (searchInput == null) return;
+        searchInput.requestFocus();
+        searchInput.setSelection(searchInput.getText().length());
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+        }
+        appendLine("★ 鼠标中键 → 聚焦搜索框");
+        Toast.makeText(this, "已聚焦搜索框，可直接输入", Toast.LENGTH_SHORT).show();
+    }
+
+    private boolean isMiddleButton(MotionEvent ev) {
+        int state = ev.getButtonState();
+        if ((state & MotionEvent.BUTTON_TERTIARY) != 0) return true;
+        if (Build.VERSION.SDK_INT >= 23) {
+            if (ev.getActionButton() == MotionEvent.BUTTON_TERTIARY) return true;
+        }
+        return false;
     }
 
     private void buildPages() {
@@ -135,6 +206,9 @@ public class MainActivity extends Activity {
         p.addView(t);
         p.addView(button("测试按钮 ①", new View.OnClickListener() {
             public void onClick(View v) { onTestClick("测试按钮 ①"); }
+        }));
+        p.addView(button("聚焦搜索框", new View.OnClickListener() {
+            public void onClick(View v) { focusSearchInput(); }
         }));
         p.addView(button("打开菜单", new View.OnClickListener() {
             public void onClick(View v) { openMenu(); }
@@ -159,6 +233,9 @@ public class MainActivity extends Activity {
         p.addView(button("测试按钮 B", new View.OnClickListener() {
             public void onClick(View v) { onTestClick("测试按钮 B"); }
         }));
+        p.addView(button("聚焦搜索框", new View.OnClickListener() {
+            public void onClick(View v) { focusSearchInput(); }
+        }));
         p.addView(button("检查更新", new View.OnClickListener() {
             public void onClick(View v) { checkForUpdate(false); }
         }));
@@ -178,13 +255,15 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText("关于\n\n本 App 由 GitHub Actions 自动编译。\n"
                 + "当前版本：v" + localVersionName() + " (" + localVersionCode() + ")\n\n"
-                + "· 屏幕按钮：测试点击识别\n"
-                + "· 菜单：第一页的【打开菜单】\n"
-                + "· 侧键：后退翻上一页，前进翻下一页\n"
-                + "· 双击侧键：触发搜索\n"
+                + "· 鼠标中键：聚焦顶部搜索框\n"
+                + "· 搜索框回车/按钮：用输入内容搜索\n"
+                + "· 侧键：后退/前进翻页，双击搜索\n"
                 + "· 更新：从 GitHub Release 下载新版并安装");
         t.setTextSize(16);
         p.addView(t);
+        p.addView(button("聚焦搜索框", new View.OnClickListener() {
+            public void onClick(View v) { focusSearchInput(); }
+        }));
         p.addView(button("检查更新", new View.OnClickListener() {
             public void onClick(View v) { checkForUpdate(false); }
         }));
@@ -233,7 +312,7 @@ public class MainActivity extends Activity {
     }
 
     private void openMenu() {
-        final String[] items = {"关闭菜单", "上一页", "下一页", "检查更新", "返回首页", "退出应用"};
+        final String[] items = {"关闭菜单", "上一页", "下一页", "聚焦搜索框", "检查更新", "返回首页", "退出应用"};
         new AlertDialog.Builder(this)
                 .setTitle("菜单")
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -242,9 +321,10 @@ public class MainActivity extends Activity {
                             case 0: appendLine("菜单已关闭"); break;
                             case 1: showPage(currentPage - 1); break;
                             case 2: showPage(currentPage + 1); break;
-                            case 3: checkForUpdate(false); break;
-                            case 4: showPage(0); break;
-                            case 5: finish(); break;
+                            case 3: focusSearchInput(); break;
+                            case 4: checkForUpdate(false); break;
+                            case 5: showPage(0); break;
+                            case 6: finish(); break;
                         }
                     }
                 })
@@ -353,11 +433,9 @@ public class MainActivity extends Activity {
                     handler.post(new Runnable() {
                         public void run() {
                             if (auto) {
-                                // 自动模式：直接开始下载
                                 appendLine("★ 发现新版本 " + tag + "，开始自动下载...");
                                 startDownload(fUrl, tag, fSize);
                             } else {
-                                // 手动模式：询问
                                 new AlertDialog.Builder(MainActivity.this)
                                         .setTitle("发现新版本 " + tag)
                                         .setMessage("当前版本：v" + local
@@ -505,24 +583,33 @@ public class MainActivity extends Activity {
 
     // ======================== 输入监视 ========================
 
-    // 触摸 / 左键点击
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            // 中键以 touch 形式到达时，也聚焦搜索框
+            if (isMiddleButton(ev)) {
+                appendLine("触摸/中键 按下 | x=" + fmt(ev.getX()) + ", y=" + fmt(ev.getY()));
+                focusSearchInput();
+                return true;
+            }
             appendLine("触摸/左键 按下 | x=" + fmt(ev.getX()) + ", y=" + fmt(ev.getY())
                     + " | 按钮=" + buttonNames(ev.getButtonState()));
         }
         return super.dispatchTouchEvent(ev);
     }
 
-    // 滚轮、额外按键、悬停
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         int a = ev.getActionMasked();
         if (a == MotionEvent.ACTION_BUTTON_PRESS || a == MotionEvent.ACTION_BUTTON_RELEASE) {
-            appendLine("鼠标按键 " + (a == MotionEvent.ACTION_BUTTON_PRESS ? "按下" : "抬起")
+            boolean press = (a == MotionEvent.ACTION_BUTTON_PRESS);
+            appendLine("鼠标按键 " + (press ? "按下" : "抬起")
                     + " | " + buttonNames(ev.getButtonState())
                     + " | x=" + fmt(ev.getX()) + ", y=" + fmt(ev.getY()));
+            // 鼠标中键（滚轮按下）→ 聚焦搜索框
+            if (press && isMiddleButton(ev)) {
+                focusSearchInput();
+            }
         } else if (a == MotionEvent.ACTION_SCROLL) {
             appendLine("滚轮 | x=" + fmt(ev.getX()) + ", y=" + fmt(ev.getY())
                     + " | " + deviceName(ev.getDeviceId()));
@@ -530,12 +617,10 @@ public class MainActivity extends Activity {
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    // 键盘，以及被 framework 映射成按键的鼠标右键/侧键
     @Override
     public boolean dispatchKeyEvent(KeyEvent ev) {
         int code = ev.getKeyCode();
 
-        // 所有后退/前进键都当作侧键处理并拦截，避免被系统当成"返回"退出 App。
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_FORWARD) {
             if (ev.getAction() == KeyEvent.ACTION_DOWN) {
                 handleSideKey(code == KeyEvent.KEYCODE_BACK);
@@ -581,11 +666,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 用搜索框内容搜索；为空则用默认词 */
     private void doSearch() {
-        Toast.makeText(this, "双击侧键 → 触发搜索", Toast.LENGTH_SHORT).show();
+        String q = (searchInput != null) ? searchInput.getText().toString().trim() : "";
+        if (q.isEmpty()) q = "搜索";
+        appendLine("★ 执行搜索: \"" + q + "\"");
+        Toast.makeText(this, "搜索: " + q, Toast.LENGTH_SHORT).show();
         try {
             Intent intent = new Intent(Intent.ACTION_WEB_SEARCH);
-            intent.putExtra(SearchManager.QUERY, "搜索");
+            intent.putExtra(SearchManager.QUERY, q);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(intent);
         } catch (Exception e) {
