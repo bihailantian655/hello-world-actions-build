@@ -1,0 +1,46 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Compile Hello World
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compile with GCC
+        run: |
+          gcc -O2 -Wall -Wextra -o hello-world-linux-x64 hello.c
+          ./hello-world-linux-x64
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp hello-world-linux-x64 dist/
+          cp README.md dist/
+          tar -czf hello-world-linux-x64.tar.gz -C dist .
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Hello World v${{ github.run_number }}
+          body: |
+            Auto-built by GitHub Actions.
+
+            - Commit: `${{ github.sha }}`
+            - Artifact: `hello-world-linux-x64.tar.gz` (Linux x86-64)
+          files: |
+            hello-world-linux-x64.tar.gz
+            hello-world-linux-x64
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
