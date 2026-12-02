@@ -10,13 +10,32 @@ android {
         applicationId 'com.example.helloworld'
         minSdk 21
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 25
+        versionName '25'
+    }
+
+    signingConfigs {
+        // 固定签名，保证 CI 每次构建的 APK 可以覆盖安装（用于 App 内自更新）
+        demo {
+            storeFile file('demo.p12')
+            storePassword 'android'
+            keyAlias 'demo'
+            keyPassword 'android'
+            storeType 'pkcs12'
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.demo
+        }
         release {
             minifyEnabled false
+            signingConfig signingConfigs.demo
         }
     }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
 }
