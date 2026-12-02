@@ -5,6 +5,9 @@ import android.app.AlertDialog;
 import android.app.SearchManager;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.Gravity;
@@ -18,6 +21,20 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
     private static final int PAGE_COUNT = 3;
@@ -38,6 +55,12 @@ public class MainActivity extends Activity {
     private Runnable pendingBack = null;
     private Runnable pendingForward = null;
     private final Handler handler = new Handler();
+
+    // ---- GitHub Release 自更新 ----
+    private static final String REPO = "bihailantian655/hello-world-actions-build";
+    private static final String RELEASES_API =
+            "https://api.github.com/repos/" + REPO + "/releases/latest";
+    private volatile boolean downloading = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -73,11 +96,12 @@ public class MainActivity extends Activity {
         buildPages();
         showPage(0);
 
-        appendLine("=== 输入测试器 v3 ===");
+        appendLine("=== 输入测试器 + 自更新 v" + localVersionName() + " ===");
         appendLine("屏幕按钮：测试点击是否被识别");
         appendLine("菜单：点第一页的【打开菜单】");
         appendLine("侧键：后退=上一页，前进=下一页");
         appendLine("双击侧键：触发搜索");
+        appendLine("更新：菜单里【检查更新】，或启动后自动检查");
         appendLine("----------------------------------");
         for (int id : InputDevice.getDeviceIds()) {
             InputDevice d = InputDevice.getDevice(id);
@@ -85,6 +109,11 @@ public class MainActivity extends Activity {
                 appendLine("设备: " + d.getName() + " [" + d.getSources() + "]");
             }
         }
+
+        // 启动 2 秒后自动检查更新（静默；有新版本则自动下载）
+        handler.postDelayed(new Runnable() {
+            public void run() { checkForUpdate(true); }
+        }, 2000);
     }
 
     private void buildPages() {
@@ -130,6 +159,9 @@ public class MainActivity extends Activity {
         p.addView(button("测试按钮 B", new View.OnClickListener() {
             public void onClick(View v) { onTestClick("测试按钮 B"); }
         }));
+        p.addView(button("检查更新", new View.OnClickListener() {
+            public void onClick(View v) { checkForUpdate(false); }
+        }));
         p.addView(button("← 上一页", new View.OnClickListener() {
             public void onClick(View v) { showPage(currentPage - 1); }
         }));
@@ -144,13 +176,18 @@ public class MainActivity extends Activity {
         p.setOrientation(LinearLayout.VERTICAL);
         p.setPadding(24, 24, 24, 24);
         TextView t = new TextView(this);
-        t.setText("关于\n\n本 App 由 GitHub Actions 自动编译。\n\n"
+        t.setText("关于\n\n本 App 由 GitHub Actions 自动编译。\n"
+                + "当前版本：v" + localVersionName() + " (" + localVersionCode() + ")\n\n"
                 + "· 屏幕按钮：测试点击识别\n"
                 + "· 菜单：第一页的【打开菜单】\n"
                 + "· 侧键：后退翻上一页，前进翻下一页\n"
-                + "· 双击侧键：触发搜索");
+                + "· 双击侧键：触发搜索\n"
+                + "· 更新：从 GitHub Release 下载新版并安装");
         t.setTextSize(16);
         p.addView(t);
+        p.addView(button("检查更新", new View.OnClickListener() {
+            public void onClick(View v) { checkForUpdate(false); }
+        }));
         p.addView(button("← 上一页", new View.OnClickListener() {
             public void onClick(View v) { showPage(currentPage - 1); }
         }));
@@ -196,7 +233,7 @@ public class MainActivity extends Activity {
     }
 
     private void openMenu() {
-        final String[] items = {"关闭菜单", "上一页", "下一页", "返回首页", "退出应用"};
+        final String[] items = {"关闭菜单", "上一页", "下一页", "检查更新", "返回首页", "退出应用"};
         new AlertDialog.Builder(this)
                 .setTitle("菜单")
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -205,8 +242,9 @@ public class MainActivity extends Activity {
                             case 0: appendLine("菜单已关闭"); break;
                             case 1: showPage(currentPage - 1); break;
                             case 2: showPage(currentPage + 1); break;
-                            case 3: showPage(0); break;
-                            case 4: finish(); break;
+                            case 3: checkForUpdate(false); break;
+                            case 4: showPage(0); break;
+                            case 5: finish(); break;
                         }
                     }
                 })
@@ -214,6 +252,258 @@ public class MainActivity extends Activity {
                 .show();
         appendLine("菜单已打开");
     }
+
+    // ======================== 更新检测 / 下载 / 安装 ========================
+
+    private String localVersionName() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionName != null ? pi.versionName : "?";
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    private int localVersionCode() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return (int) pi.getLongVersionCode();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 从 tag 解析版本号：apk-v25 / v25 / 25 -> 25 */
+    private int parseVersion(String tag) {
+        if (tag == null) return -1;
+        String digits = tag.replaceAll(".*?(\\d+)$", "$1");
+        try {
+            return Integer.parseInt(digits);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private void checkForUpdate(final boolean auto) {
+        appendLine(auto ? "自动检查更新..." : "手动检查更新...");
+        new Thread(new Runnable() {
+            public void run() {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL(RELEASES_API);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(15000);
+                    conn.setRequestMethod("GET");
+                    conn.setRequestProperty("Accept", "application/vnd.github+json");
+                    conn.setRequestProperty("User-Agent", "HelloWorld-App");
+
+                    int code = conn.getResponseCode();
+                    if (code != 200) {
+                        postLog("检查更新失败：HTTP " + code
+                                + (code == 404 ? "（仓库未公开或无 Release）" : ""));
+                        return;
+                    }
+
+                    String body = readAll(conn.getInputStream());
+                    JSONObject json = new JSONObject(body);
+                    final String tag = json.optString("tag_name", "?");
+                    final String published = json.optString("published_at", "");
+                    JSONArray assets = json.optJSONArray("assets");
+                    String apkUrl = null;
+                    long apkSize = 0;
+                    if (assets != null) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            JSONObject a = assets.getJSONObject(i);
+                            String name = a.optString("name", "");
+                            if (name.endsWith(".apk")) {
+                                apkUrl = a.getString("browser_download_url");
+                                apkSize = a.optLong("size", 0);
+                                break;
+                            }
+                        }
+                    }
+
+                    if (apkUrl == null) {
+                        postLog("最新 Release 里没有 APK 附件");
+                        return;
+                    }
+
+                    final int remote = parseVersion(tag);
+                    final int local = localVersionCode();
+                    final String fUrl = apkUrl;
+                    final long fSize = apkSize;
+
+                    postLog("最新 Release: " + tag + " (版本号 " + remote + ")"
+                            + " | 当前: v" + local);
+
+                    if (remote > 0 && remote <= local) {
+                        postLog("✔ 已是最新版本");
+                        if (!auto) {
+                            handler.post(new Runnable() {
+                                public void run() {
+                                    Toast.makeText(MainActivity.this,
+                                            "已是最新版本 v" + local, Toast.LENGTH_SHORT).show();
+                                }
+                            });
+                        }
+                        return;
+                    }
+
+                    handler.post(new Runnable() {
+                        public void run() {
+                            if (auto) {
+                                // 自动模式：直接开始下载
+                                appendLine("★ 发现新版本 " + tag + "，开始自动下载...");
+                                startDownload(fUrl, tag, fSize);
+                            } else {
+                                // 手动模式：询问
+                                new AlertDialog.Builder(MainActivity.this)
+                                        .setTitle("发现新版本 " + tag)
+                                        .setMessage("当前版本：v" + local
+                                                + "\n最新版本：" + tag
+                                                + "\n发布时间：" + published
+                                                + "\n大小：" + (fSize / 1024) + " KB"
+                                                + "\n\n是否下载并安装？")
+                                        .setPositiveButton("下载安装", new DialogInterface.OnClickListener() {
+                                            public void onClick(DialogInterface d, int w) {
+                                                startDownload(fUrl, tag, fSize);
+                                            }
+                                        })
+                                        .setNegativeButton("稍后", null)
+                                        .show();
+                            }
+                        }
+                    });
+
+                } catch (Exception e) {
+                    postLog("检查更新出错: " + e.getMessage());
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        }).start();
+    }
+
+    private void startDownload(final String url, final String tag, final long size) {
+        if (downloading) {
+            appendLine("已有下载任务在进行中");
+            return;
+        }
+        downloading = true;
+        appendLine("开始下载 " + tag + " (" + (size / 1024) + " KB) ...");
+
+        new Thread(new Runnable() {
+            public void run() {
+                HttpURLConnection conn = null;
+                InputStream in = null;
+                FileOutputStream out = null;
+                try {
+                    File dir = new File(getCacheDir(), "updates");
+                    if (!dir.exists()) dir.mkdirs();
+                    File apk = new File(dir, "update-" + tag + ".apk");
+
+                    URL u = new URL(url);
+                    conn = (HttpURLConnection) u.openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(60000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", "HelloWorld-App");
+
+                    int code = conn.getResponseCode();
+                    if (code != 200) {
+                        postLog("下载失败：HTTP " + code);
+                        return;
+                    }
+
+                    long total = conn.getContentLengthLong();
+                    in = conn.getInputStream();
+                    out = new FileOutputStream(apk);
+
+                    byte[] buf = new byte[8192];
+                    long done = 0;
+                    int n;
+                    long lastPct = -1;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        done += n;
+                        if (total > 0) {
+                            long pct = done * 100 / total;
+                            if (pct != lastPct && pct % 10 == 0) {
+                                lastPct = pct;
+                                postLog("下载进度: " + pct + "% (" + (done / 1024) + " KB)");
+                            }
+                        }
+                    }
+                    out.flush();
+                    postLog("✔ 下载完成: " + apk.getName() + " (" + (done / 1024) + " KB)");
+
+                    final File fApk = apk;
+                    handler.post(new Runnable() {
+                        public void run() {
+                            downloading = false;
+                            promptInstall(fApk, tag);
+                        }
+                    });
+
+                } catch (Exception e) {
+                    downloading = false;
+                    postLog("下载出错: " + e.getMessage());
+                } finally {
+                    try { if (in != null) in.close(); } catch (Exception ignored) {}
+                    try { if (out != null) out.close(); } catch (Exception ignored) {}
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        }).start();
+    }
+
+    private void promptInstall(final File apk, final String tag) {
+        appendLine("准备安装 " + tag);
+        new AlertDialog.Builder(this)
+                .setTitle("安装更新 " + tag + " ?")
+                .setMessage("APK 已下载完成，是否现在安装？\n\n"
+                        + "如果系统提示「未知来源」，请允许本应用安装应用。")
+                .setPositiveButton("安装", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { installApk(apk); }
+                })
+                .setNegativeButton("稍后", null)
+                .show();
+    }
+
+    private void installApk(File apk) {
+        try {
+            Uri uri = FileProvider.getUriForFile(
+                    this, getPackageName() + ".fileprovider", apk);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            appendLine("已调起系统安装器");
+        } catch (Exception e) {
+            appendLine("安装失败: " + e.getMessage());
+            Toast.makeText(this, "安装失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String readAll(InputStream is) throws Exception {
+        BufferedReader br = new BufferedReader(
+                new InputStreamReader(is, StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line);
+        br.close();
+        return sb.toString();
+    }
+
+    private void postLog(final String s) {
+        handler.post(new Runnable() {
+            public void run() { appendLine(s); }
+        });
+    }
+
+    // ======================== 输入监视 ========================
 
     // 触摸 / 左键点击
     @Override
@@ -246,7 +536,6 @@ public class MainActivity extends Activity {
         int code = ev.getKeyCode();
 
         // 所有后退/前进键都当作侧键处理并拦截，避免被系统当成"返回"退出 App。
-        // 不再依赖 SOURCE_MOUSE 判断——很多设备映射后来源信息会丢失。
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_FORWARD) {
             if (ev.getAction() == KeyEvent.ACTION_DOWN) {
                 handleSideKey(code == KeyEvent.KEYCODE_BACK);
@@ -265,7 +554,6 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         long last = isBack ? lastBack : lastForward;
         if (last != 0 && now - last < DOUBLE_TAP_MS) {
-            // 双击：取消待执行的单击翻页，改为搜索
             if (isBack) {
                 lastBack = 0;
                 if (pendingBack != null) { handler.removeCallbacks(pendingBack); pendingBack = null; }
